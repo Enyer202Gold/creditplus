@@ -3081,7 +3081,19 @@
            El servidor manda: el estado del caso (pendiente / preaprobado /
            rechazado), el monto preaprobado, los gastos vigentes y el resumen
            de pagos (abonado, en revisión y saldo pendiente) se leen SIEMPRE
-           de la respuesta de GET /estatus, nunca de cifras locales. */
+           de la respuesta de GET /estatus, nunca de cifras locales.
+           CONFIGURACIÓN POR ASESOR: cada asesor registrado tiene su propia
+           configuración de pago (sus precios de gastos, su Zelle, sus datos
+           de remesa y su enlace de cheque). Cuando hay un caso cargado, la
+           respuesta de GET /estatus trae el objeto «pago» con la
+           configuración DEL ASESOR DE ESE CASO, y la página la usa para
+           TODO lo del caso activo: el monto pendiente de la notificación
+           de preaprobación, el carrusel de explicación, la pantalla de
+           pago, la ventana de Zelle y la ventana de remesa. La
+           configuración global de GET /config queda solo como respaldo
+           mientras no hay ningún caso cargado. */
+        var casoPagoAplicado = false;
+        var pagoRespaldo = null;
         function mapServerEstado(estado) {
           if (estado === "preaprobado") return "preaprobada";
           if (estado === "rechazado") return "rechazada";
@@ -3106,8 +3118,38 @@
             if (isFinite(ga) && ga > 0) FEES.analysis = ga;
             if (isFinite(gc) && gc > 0) FEES.constitution = gc;
           }
+          /* El objeto «pago» de GET /estatus trae la configuración de pago
+             del ASESOR de este caso (mismas claves que /config): manda
+             sobre la global para todo lo del caso activo. Antes de
+             aplicarla por primera vez se guarda una foto de la
+             configuración vigente (la global) para restaurarla cuando el
+             caso se cierre y ya no haya caso cargado. */
+          if (data.pago) {
+            if (!casoPagoAplicado) {
+              pagoRespaldo = {
+                fees: { analysis: FEES.analysis, constitution: FEES.constitution },
+                config: JSON.parse(JSON.stringify(PAY_CONFIG)),
+                enlace: enlaceChequeDigital
+              };
+            }
+            casoPagoAplicado = true;
+            aplicarConfigPago(data.pago);
+            if ("enlace_cheque_digital" in data.pago) aplicarEnlaceCheque(data.pago.enlace_cheque_digital || "");
+          }
           app.decision = mapServerEstado(data.estado);
-          if (data.monto_aprobado != null) app.approvedAmount = Number(data.monto_aprobado);
+          /* MONTO APROBADO: si el administrador preaprobó el caso por un
+             monto distinto al solicitado, GET /estatus lo trae en
+             «monto_aprobado» y ESE pasa a ser el monto del préstamo en
+             todo lo visible para el cliente (la notificación de
+             preaprobación y la tarjeta «Es un adelanto, no un regalo»,
+             cuyo desembolso se calcula como monto aprobado − gastos).
+             Llega como número o como texto con formato («$12,000»), así
+             que se normaliza con parseMoney; si no viene o no es un
+             monto válido, se sigue usando el monto solicitado. */
+          if (data.monto_aprobado != null && data.monto_aprobado !== "") {
+            var ma = parseMoney(data.monto_aprobado);
+            if (ma != null && ma > 0) app.approvedAmount = ma;
+          }
           if (data.monto_solicitado) app.amount = Number(data.monto_solicitado);
           if (data.servicio) app.serviceLabel = data.servicio;
           if (Array.isArray(data.abonos)) app.abonos = data.abonos.map(mapServerAbono);
@@ -3203,6 +3245,23 @@
         function resetApplication() {
           stopEvalPolling();
           window.__cpApplication = null;
+          /* Sin caso cargado, la configuración global vuelve a mandar como
+             respaldo: se restaura la foto que se guardó antes de aplicar
+             la configuración del asesor del caso anterior. */
+          if (pagoRespaldo) {
+            FEES.analysis = pagoRespaldo.fees.analysis;
+            FEES.constitution = pagoRespaldo.fees.constitution;
+            PAY_CONFIG.zelle = pagoRespaldo.config.zelle;
+            PAY_CONFIG.remesa = pagoRespaldo.config.remesa;
+            aplicarEnlaceCheque(pagoRespaldo.enlace);
+            renderFees();
+            renderMethodStates();
+            renderZelleDatos();
+            renderRemesaTarjetaState();
+            if (payState.remesaCompany) renderRemesaData();
+            pagoRespaldo = null;
+          }
+          casoPagoAplicado = false;
           draft = { service: null, idtype: "", bankacct: "", bank: "", bankapp: "", retired: "" };
           form.reset();
           chipsBox.querySelectorAll(".chip").forEach(function (c) {
@@ -3262,6 +3321,11 @@
               .then(function (r) { return r && r.ok ? r.json() : null; })
               .then(function (cfg) {
                 if (!cfg) return;
+                /* La configuración global es solo el RESPALDO: si ya hay un
+                   caso cargado, manda la configuración de pago del asesor
+                   de ese caso (objeto «pago» de GET /estatus) y esta
+                   respuesta global no la pisa. */
+                if (casoPagoAplicado) return;
                 if (cfg.enlace_cheque_digital) aplicarEnlaceCheque(cfg.enlace_cheque_digital);
                 aplicarConfigPago(cfg);
               })
@@ -3369,14 +3433,18 @@
            botón «Copiar» y el botón «Solicitar cambio de datos». Los
            precios de los gastos también son editables por separado en el
            admin (gasto_analisis y gasto_constitucion) y el total se calcula
-           solo. Todo llega por el mismo endpoint /config (ADMIN_CONFIG_URL)
-           con las claves: pago_zelle_habilitado, zelle_gerente, zelle_correo,
+           solo. Las claves son: pago_zelle_habilitado, zelle_gerente, zelle_correo,
            pago_remesa_habilitado, remesa_receptor_nombre, remesa_receptor_pais,
            remesa_receptor_ciudad, remesa_receptor_direccion,
            remesa_receptor_telefono, remesa_receptor_identificacion,
            remesa_tarjeta_habilitado, remesa_tarjeta_titular,
            remesa_tarjeta_banco, remesa_tarjeta_numero,
            gasto_analisis, gasto_constitucion.
+           FUENTE DE LA CONFIGURACIÓN: con un caso cargado, todo lo anterior
+           sale del objeto «pago» que GET /estatus trae con la configuración
+           del ASESOR de ese caso (cada asesor tiene la suya); sin caso
+           cargado, se usa como respaldo la configuración global del
+           endpoint /config (ADMIN_CONFIG_URL), con las mismas claves.
            El área «Depósito a tarjeta» también se HABILITA o DESHABILITA
            desde el admin (remesa_tarjeta_habilitado): deshabilitada, la
            pestaña lo dice («No disponible») y el bloque muestra el aviso
