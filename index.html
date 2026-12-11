@@ -1755,6 +1755,7 @@
                   <span>Tus datos van protegidos y solo los usa tu asesor para contactarte. Sin compromiso: hablar con nosotros no te obliga a nada.</span>
                 </p>
                 <p class="warm-line">Tu familia merece estar tranquila. Ya casi.</p>
+                <p class="field-msg" id="submit-error" role="alert"></p>
               </div>
 
               <!-- EVALUACIÓN: el caso queda como ALERTA PENDIENTE; el solicitante aún no sabe la decisión -->
@@ -2239,18 +2240,32 @@
         }
 
         /* ---------- Consultar estatus ---------- */
-        /* «Consultar» no muestra ningún resultado en línea: si el código o el
-           teléfono coinciden con el caso de esta visita, lleva al cliente
-           directo a la pantalla del estatus de su caso (pendiente de decisión,
-           preaprobada o no preaprobada). Si no coinciden, solo avisa en línea
-           que no se encontró el caso, sin inventar ningún estatus. */
+        /* «Consultar» no muestra ningún resultado en línea: busca el caso REAL
+           en el servidor del administrador (GET /estatus?codigo= o ?telefono=)
+           y lleva al cliente directo a la pantalla del estatus de su caso
+           (pendiente de decisión, preaprobada o no preaprobada). Si el servidor
+           no encuentra el caso, solo avisa en línea que no se encontró, sin
+           inventar ningún estatus. El caso de muestra del recorrido DEMO
+           (CP-DEMO) nunca toca el servidor: se abre localmente. */
+        var API_BASE = "https://creditplus-admin.alexamorgan202.workers.dev";
         var form = document.getElementById("status-form");
         var codeInput = document.getElementById("status-code");
         var phoneInput = document.getElementById("status-phone");
         var error = document.getElementById("status-error");
+        var statusBtn = form ? form.querySelector('button[type="submit"]') : null;
+        var searching = false;
+        function statusDone() {
+          searching = false;
+          if (statusBtn) {
+            statusBtn.disabled = false;
+            statusBtn.innerHTML = statusBtn.getAttribute("data-label") || statusBtn.innerHTML;
+          }
+        }
         if (form) {
+          if (statusBtn) statusBtn.setAttribute("data-label", statusBtn.innerHTML);
           form.addEventListener("submit", function (ev) {
             ev.preventDefault();
+            if (searching) return;
             var code = codeInput.value.trim().toUpperCase();
             var phone = phoneInput.value.trim();
             if (!code && !phone) {
@@ -2261,14 +2276,59 @@
             }
             var mine = window.__cpApplication || null;
             var phoneDigits = phone.replace(/\D/g, "");
-            var found = !!(mine && ((code && code === mine.code) || (phoneDigits && phoneDigits === mine.phoneDigits)));
-            if (found && typeof window.__cpOpenCaseStatus === "function" && window.__cpOpenCaseStatus()) {
+            var localMatch = !!(mine && ((code && code === mine.code) || (phoneDigits && phoneDigits === mine.phoneDigits)));
+            /* El recorrido DEMO se queda en local: no consulta el servidor. */
+            if (localMatch && mine.demo && typeof window.__cpOpenCaseStatus === "function" && window.__cpOpenCaseStatus()) {
               error.classList.remove("show");
               return;
             }
-            error.textContent = "No encontramos una solicitud con ese código o teléfono. Revisa los datos e inténtalo de nuevo.";
-            error.classList.add("show");
-            (code ? codeInput : phoneInput).focus();
+            if (!window.fetch) {
+              if (localMatch && typeof window.__cpOpenCaseStatus === "function" && window.__cpOpenCaseStatus()) {
+                error.classList.remove("show");
+                return;
+              }
+              error.textContent = "No encontramos una solicitud con ese código o teléfono. Revisa los datos e inténtalo de nuevo.";
+              error.classList.add("show");
+              (code ? codeInput : phoneInput).focus();
+              return;
+            }
+            searching = true;
+            if (statusBtn) { statusBtn.disabled = true; statusBtn.textContent = "Buscando…"; }
+            error.classList.remove("show");
+            var qs = [];
+            if (code) qs.push("codigo=" + encodeURIComponent(code));
+            if (phone) qs.push("telefono=" + encodeURIComponent(phone));
+            fetch(API_BASE + "/estatus?" + qs.join("&"), { cache: "no-store" })
+              .then(function (r) {
+                return r.json().then(function (d) { return { status: r.status, data: d }; })
+                  .catch(function () { return { status: r.status, data: null }; });
+              })
+              .then(function (res) {
+                statusDone();
+                if (res.data && res.data.ok && typeof window.__cpLoadServerCase === "function" && window.__cpLoadServerCase(res.data, phoneDigits)) {
+                  error.classList.remove("show");
+                  if (typeof window.__cpOpenCaseStatus === "function") window.__cpOpenCaseStatus();
+                  return;
+                }
+                if (res.status === 404) {
+                  error.textContent = "No encontramos una solicitud con ese código o teléfono. Revisa los datos e inténtalo de nuevo.";
+                  error.classList.add("show");
+                  (code ? codeInput : phoneInput).focus();
+                  return;
+                }
+                throw new Error("consulta fallida");
+              })
+              .catch(function () {
+                statusDone();
+                /* Sin conexión: si el caso de esta visita coincide, se abre
+                   con lo que ya se sabe de él en esta sesión. */
+                if (localMatch && typeof window.__cpOpenCaseStatus === "function" && window.__cpOpenCaseStatus()) {
+                  error.classList.remove("show");
+                  return;
+                }
+                error.textContent = "No pudimos consultar en este momento. Revisa tu conexión e inténtalo de nuevo.";
+                error.classList.add("show");
+              });
           });
         }
       })();
@@ -2311,6 +2371,11 @@
         var approvedPanel = document.getElementById("approved-panel");
         var rejectedPanel = document.getElementById("rejected-panel");
         var FEES = { analysis: 450, constitution: 500 };
+        /* Sistema real del administrador (Worker creditplus-admin): la página
+           crea los casos con POST /caso, consulta el estatus real con
+           GET /estatus y declara los abonos con POST /abono. El recorrido
+           DEMO nunca toca el servidor. */
+        var API_BASE = "https://creditplus-admin.alexamorgan202.workers.dev";
 
         var draft = { service: null, idtype: "", bankacct: "", bank: "", bankapp: "", retired: "" };
         var currentStep = 1;
@@ -2705,6 +2770,7 @@
           goToStep(currentStep);
         }
         function closeApply() {
+          stopEvalPolling();
           view.classList.remove("open");
           view.setAttribute("aria-hidden", "true");
           document.body.classList.remove("no-scroll");
@@ -2799,16 +2865,19 @@
           for (var i = 0; i < 6; i++) out += chars.charAt(Math.floor(Math.random() * chars.length));
           return "CP-" + out;
         }
+        var submitting = false;
         form.addEventListener("submit", function (e) {
           e.preventDefault();
           if (currentStep < 3) { nextBtn.click(); return; }
           if (currentStep >= 4) return;
+          if (submitting) return;
           if (!validateStep1()) { goToStep(1); return; }
           if (!validateStep2()) { goToStep(2); return; }
-          var code = makeCode();
+          var submitErr = $("submit-error");
+          if (submitErr) { submitErr.textContent = ""; submitErr.classList.remove("show"); }
           var firstName = $("f-name").value.trim().split(/\s+/)[0] || "";
-          window.__cpApplication = {
-            code: code,
+          var appData = {
+            code: "",
             firstName: firstName,
             fullName: $("f-name").value.trim(),
             serviceLabel: draft.service ? draft.service.label : "",
@@ -2821,7 +2890,72 @@
             approvedAmount: null,
             abonos: []
           };
-          showEvaluation();
+          /* El recorrido DEMO es solo de muestra: crea su caso local y
+             jamás envía nada al servidor. */
+          if (demoActive || !window.fetch) {
+            appData.code = makeCode();
+            if (demoActive) appData.demo = true;
+            window.__cpApplication = appData;
+            showEvaluation();
+            return;
+          }
+          /* Envío REAL: el caso se crea en el servidor (POST /caso) y el
+             código CP-XXXXXX que se muestra es el que devuelve el servidor;
+             el administrador recibe la solicitud en su Telegram. */
+          var idDigits = idnumInput.value.replace(/\D/g, "");
+          var payload = {
+            nombre: appData.fullName,
+            telefono: phoneInput.value.trim(),
+            servicio: appData.serviceLabel,
+            monto: appData.amount,
+            ciudad: $("f-city").value.trim(),
+            estado: $("f-state").value.trim(),
+            ciudad_estado: $("f-city").value.trim() + ", " + $("f-state").value.trim(),
+            id_tipo: draft.idtype || "",
+            id_parcial: idDigits.slice(-4),
+            banco: draft.bank === "Otro" ? "" : (draft.bank || ""),
+            banco_otro: draft.bank === "Otro" ? $("f-bank-other").value.trim() : "",
+            app_banco: draft.bankapp || "",
+            ingreso: incomeInput.value.trim(),
+            jubilado: draft.retired || "",
+            asesor_nombre: $("f-refname").value.trim(),
+            asesor_codigo: $("f-refcode").value.trim().toUpperCase()
+          };
+          submitting = true;
+          submitBtn.disabled = true;
+          var submitLabel = submitBtn.innerHTML;
+          submitBtn.textContent = "Enviando tu solicitud…";
+          fetch(API_BASE + "/caso", {
+            method: "POST",
+            headers: { "content-type": "application/json" },
+            body: JSON.stringify(payload)
+          })
+            .then(function (r) {
+              return r.json().then(function (d) { return { okHttp: r.ok, data: d }; })
+                .catch(function () { return { okHttp: r.ok, data: null }; });
+            })
+            .then(function (res) {
+              submitting = false;
+              submitBtn.disabled = false;
+              submitBtn.innerHTML = submitLabel;
+              if (!res.okHttp || !res.data || !res.data.ok || !res.data.codigo) {
+                throw new Error((res.data && res.data.error) || "envío fallido");
+              }
+              appData.code = res.data.codigo;
+              appData.server = true;
+              window.__cpApplication = appData;
+              showEvaluation();
+            })
+            .catch(function () {
+              submitting = false;
+              submitBtn.disabled = false;
+              submitBtn.innerHTML = submitLabel;
+              if (submitErr) {
+                submitErr.textContent = "No pudimos enviar tu solicitud en este momento. Revisa tu conexión e inténtalo de nuevo: tu solicitud todavía no quedó registrada.";
+                submitErr.classList.add("show");
+                submitErr.scrollIntoView({ behavior: "smooth", block: "center" });
+              }
+            });
         });
 
         /* ----- Evaluación y decisión de preaprobación ----- */
@@ -2888,8 +3022,10 @@
           $("eval-d-service").textContent = app.serviceLabel || "";
           $("eval-d-amount").textContent = money(app.amount || 0);
           goToStep(4);
+          startEvalPolling();
         }
         function showApproved() {
+          stopEvalPolling();
           var app = window.__cpApplication;
           if (!app) return;
           var approved = app.approvedAmount || app.amount || 0;
@@ -2912,14 +3048,123 @@
           void approvedPanel.offsetWidth;
           approvedPanel.classList.add("success-on");
           goToStep(5);
+          /* Caso real: refresca los saldos desde el servidor por si el
+             administrador confirmó o declinó un abono mientras tanto. */
+          fetchCaseStatus();
         }
         function showRejected() {
+          stopEvalPolling();
           var app = window.__cpApplication;
           if (!app) return;
           $("rejected-text").textContent = "Hola, " + app.firstName + ". Revisamos tu caso con cuidado y en este momento no pudimos preaprobarlo. No es un no para siempre: tu situación puede cambiar y puedes volver a intentarlo más adelante.";
           $("rejected-advisor").textContent = app.advisorName ? app.advisorName + " te acompaña" : "te acompaña";
           $("rejected-code").textContent = app.code;
           goToStep(6);
+        }
+        /* ---------- Sincronización con el servidor (casos reales) ----------
+           El servidor manda: el estado del caso (pendiente / preaprobado /
+           rechazado), el monto preaprobado, los gastos vigentes y el resumen
+           de pagos (abonado, en revisión y saldo pendiente) se leen SIEMPRE
+           de la respuesta de GET /estatus, nunca de cifras locales. */
+        function mapServerEstado(estado) {
+          if (estado === "preaprobado") return "preaprobada";
+          if (estado === "rechazado") return "rechazada";
+          return "evaluacion";
+        }
+        function mapServerAbono(a) {
+          return {
+            monto: Number(a.monto || 0),
+            metodo: a.metodo === "zelle" ? "Zelle" : (a.compania || "Remesa"),
+            metodoKey: a.metodo || "",
+            compania: a.compania || null,
+            referencia: a.referencia || null,
+            estado: a.estado || "revision"
+          };
+        }
+        function applyServerCase(data) {
+          var app = window.__cpApplication;
+          if (!app || !data) return;
+          if (data.gastos) {
+            var ga = Number(data.gastos.analisis);
+            var gc = Number(data.gastos.constitucion);
+            if (isFinite(ga) && ga > 0) FEES.analysis = ga;
+            if (isFinite(gc) && gc > 0) FEES.constitution = gc;
+          }
+          app.decision = mapServerEstado(data.estado);
+          if (data.monto_aprobado != null) app.approvedAmount = Number(data.monto_aprobado);
+          if (data.monto_solicitado) app.amount = Number(data.monto_solicitado);
+          if (data.servicio) app.serviceLabel = data.servicio;
+          if (Array.isArray(data.abonos)) app.abonos = data.abonos.map(mapServerAbono);
+          renderFees();
+        }
+        /* Carga un caso que vino del servidor (consulta por código o
+           teléfono) como el caso activo de la visita, conservando los datos
+           locales si es el mismo caso que ya estaba en pantalla. */
+        window.__cpLoadServerCase = function (data, telDigits) {
+          if (!data || !data.codigo) return false;
+          var prev = window.__cpApplication;
+          var keep = prev && prev.code === data.codigo ? prev : null;
+          var nombre = data.nombre || (keep ? keep.fullName : "") || "";
+          window.__cpApplication = {
+            code: data.codigo,
+            firstName: nombre.split(/\s+/)[0] || (keep ? keep.firstName : ""),
+            fullName: nombre,
+            serviceLabel: data.servicio || "",
+            amount: Number(data.monto_solicitado || 0),
+            phoneDigits: telDigits || (keep ? keep.phoneDigits : ""),
+            advisor: keep ? keep.advisor : "",
+            advisorName: keep ? keep.advisorName : "",
+            bank: keep ? keep.bank : "tu banco",
+            decision: "evaluacion",
+            approvedAmount: null,
+            abonos: [],
+            server: true
+          };
+          applyServerCase(data);
+          return true;
+        };
+        /* Consulta el estatus real del caso activo. Si estaba pendiente y el
+           administrador ya decidió en Telegram, la pantalla cae sola en el
+           resultado (preaprobada o no preaprobada). */
+        function fetchCaseStatus() {
+          var app = window.__cpApplication;
+          if (!app || app.demo || demoActive || !app.code || !window.fetch) return;
+          fetch(API_BASE + "/estatus?codigo=" + encodeURIComponent(app.code), { cache: "no-store" })
+            .then(function (r) { return r.ok ? r.json() : null; })
+            .then(function (data) {
+              if (!data || !data.ok) return;
+              var current = window.__cpApplication;
+              if (!current || current.code !== app.code) return;
+              var before = current.decision;
+              applyServerCase(data);
+              if (before === "evaluacion" && current.decision !== "evaluacion") {
+                stopEvalPolling();
+                if (current.decision === "preaprobada") showApproved();
+                else showRejected();
+              }
+            })
+            .catch(function () { /* sin conexión: se reintenta en el siguiente ciclo */ });
+        }
+        /* Mientras el caso esté pendiente, la pantalla de evaluación
+           consulta el servidor al abrir y cada 8 segundos, para caer sola
+           en la pantalla de resultado cuando llegue la decisión. */
+        var evalPollTimer = null;
+        function stopEvalPolling() {
+          if (evalPollTimer) { clearInterval(evalPollTimer); evalPollTimer = null; }
+        }
+        function startEvalPolling() {
+          stopEvalPolling();
+          var app = window.__cpApplication;
+          if (!app || app.demo || demoActive) return;
+          fetchCaseStatus();
+          evalPollTimer = setInterval(function () {
+            var a = window.__cpApplication;
+            if (!a || a.demo || a.decision !== "evaluacion" || !view.classList.contains("open")) {
+              stopEvalPolling();
+              return;
+            }
+            fetchCaseStatus();
+          }, 8000);
         }
         /* Puente para el «Consultar» de la página principal: lleva al cliente
            a la pantalla del estatus de su caso, según la decisión que tenga —
@@ -2940,6 +3185,7 @@
           return true;
         };
         function resetApplication() {
+          stopEvalPolling();
           window.__cpApplication = null;
           draft = { service: null, idtype: "", bankacct: "", bank: "", bankapp: "", retired: "" };
           form.reset();
@@ -2973,7 +3219,7 @@
            mismo patrón de sus otros proyectos) y aplica el enlace que esté
            activo ahí (clave «enlace_cheque_digital»). ENLACE_CHEQUE_DIGITAL es
            el valor local de respaldo mientras el panel no esté conectado. */
-        var ADMIN_CONFIG_URL = "";
+        var ADMIN_CONFIG_URL = API_BASE + "/config";
         var ENLACE_CHEQUE_DIGITAL = "";
         var enlaceChequeDigital = ENLACE_CHEQUE_DIGITAL || "";
         var noPhoneLink = $("no-phone-link");
@@ -3195,6 +3441,7 @@
           if (cfg.remesa_receptor_direccion) rd.direccion = String(cfg.remesa_receptor_direccion);
           if (cfg.remesa_receptor_telefono) rd.telefono = String(cfg.remesa_receptor_telefono);
           if (cfg.remesa_receptor_identificacion) rd.identificacion = String(cfg.remesa_receptor_identificacion);
+          if (cfg.remesa_receptor_id_tipo) rd.identificacion = String(cfg.remesa_receptor_id_tipo);
           var rt = PAY_CONFIG.remesa.tarjeta;
           if (cfg.remesa_tarjeta_titular) rt.titular = String(cfg.remesa_tarjeta_titular);
           if (cfg.remesa_tarjeta_banco) rt.banco = String(cfg.remesa_tarjeta_banco);
@@ -3323,6 +3570,8 @@
           setPayTipo("completo");
           renderPayPanel();
           goToStep(7);
+          /* Caso real: saldos frescos desde el servidor al abrir el pago. */
+          fetchCaseStatus();
         }
         function payMethodMsg(text) {
           var msg = $("pay-method-msg");
@@ -3600,21 +3849,67 @@
         });
 
         /* ----- Declarar el pago: queda EN REVISIÓN hasta que el admin lo acepte o lo rechace ----- */
+        function finishDeclare(label) {
+          var app = window.__cpApplication;
+          if (!app) return;
+          $("declared-text").textContent = "Recibimos tu comprobante de " + money(payState.monto) + " por " + label + ", " + app.firstName + ". Tu abono queda en revisión: en cuanto el administrador lo acepte en su panel, se descuenta de tu saldo y aquí verás tu nuevo saldo pendiente; si lo rechaza, te avisaremos para que puedas intentarlo de nuevo.";
+          fillSums("dcl", app);
+          $("declared-pay-more").hidden = saldoPendiente(app) <= 0;
+          renderApprovedPend();
+          goToStep(10);
+        }
         function declarePayment() {
           var app = window.__cpApplication;
           if (!app || !payState.method) return;
           if (payState.method === "remesa" && !payState.remesaCompany) return;
           if (payState.method === "remesa" && remesaRefValue().length < 4) return;
           var label = payState.method === "zelle" ? "Zelle" : (REMESA_COMPANIES[payState.remesaCompany] ? REMESA_COMPANIES[payState.remesaCompany].name : "remesa");
-          if (!app.abonos) app.abonos = [];
-          var abono = { monto: payState.monto, metodo: label, estado: "revision" };
-          if (payState.method === "remesa") abono.referencia = remesaRefValue();
-          app.abonos.push(abono);
-          $("declared-text").textContent = "Recibimos tu comprobante de " + money(payState.monto) + " por " + label + ", " + app.firstName + ". Tu abono queda en revisión: en cuanto el administrador lo acepte en su panel, se descuenta de tu saldo y aquí verás tu nuevo saldo pendiente; si lo rechaza, te avisaremos para que puedas intentarlo de nuevo.";
-          fillSums("dcl", app);
-          $("declared-pay-more").hidden = saldoPendiente(app) <= 0;
-          renderApprovedPend();
-          goToStep(10);
+          /* El recorrido DEMO declara solo en local: nunca toca el servidor. */
+          if (app.demo || demoActive || !window.fetch) {
+            if (!app.abonos) app.abonos = [];
+            var abonoLocal = { monto: payState.monto, metodo: label, estado: "revision" };
+            if (payState.method === "remesa") abonoLocal.referencia = remesaRefValue();
+            app.abonos.push(abonoLocal);
+            finishDeclare(label);
+            return;
+          }
+          /* Declaración REAL: POST /abono deja el pago en revisión en el
+             servidor y avisa al administrador en Telegram; los saldos se
+             releen del resumen que devuelve GET /estatus. */
+          var methodKey = payState.method;
+          var confirmBtn = $(methodKey + "-confirm");
+          var note = $(methodKey + "-note");
+          if (confirmBtn) confirmBtn.disabled = true;
+          if (note) note.textContent = "Enviando tu declaración de pago…";
+          fetch(API_BASE + "/abono", {
+            method: "POST",
+            headers: { "content-type": "application/json" },
+            body: JSON.stringify({
+              codigo: app.code,
+              metodo: methodKey,
+              monto: payState.monto,
+              compania: methodKey === "remesa" ? label : null,
+              referencia: methodKey === "remesa" ? remesaRefValue() : null
+            })
+          })
+            .then(function (r) {
+              return r.json().then(function (d) { return { okHttp: r.ok, data: d }; })
+                .catch(function () { return { okHttp: r.ok, data: null }; });
+            })
+            .then(function (res) {
+              if (!res.okHttp || !res.data || !res.data.ok) {
+                throw new Error((res.data && res.data.error) || "abono fallido");
+              }
+              return fetch(API_BASE + "/estatus?codigo=" + encodeURIComponent(app.code), { cache: "no-store" })
+                .then(function (r2) { return r2.ok ? r2.json() : null; })
+                .then(function (data) { if (data && data.ok) applyServerCase(data); })
+                .catch(function () { /* el abono ya quedó declarado en el servidor */ })
+                .then(function () { finishDeclare(label); });
+            })
+            .catch(function () {
+              if (confirmBtn) confirmBtn.disabled = false;
+              if (note) note.textContent = "No pudimos registrar tu pago. Revisa tu conexión e inténtalo de nuevo; si ya enviaste el dinero, avísale a tu asesor.";
+            });
         }
 
         if ($("pay-opt-full")) $("pay-opt-full").addEventListener("click", function () { setPayTipo("completo"); });
@@ -3753,6 +4048,7 @@
           ["refname", "refcode", "service", "amount", "name", "phone", "city", "state", "idtype", "idnum", "bankacct", "bank", "bankapp", "income", "retired"].forEach(clearFieldState);
           window.__cpApplication = {
             code: "CP-DEMO",
+            demo: true,
             firstName: "María",
             fullName: "María Ejemplo",
             serviceLabel: "Préstamo personal",
