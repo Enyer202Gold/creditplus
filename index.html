@@ -3091,7 +3091,10 @@
            de preaprobación, el carrusel de explicación, la pantalla de
            pago, la ventana de Zelle y la ventana de remesa. La
            configuración global de GET /config queda solo como respaldo
-           mientras no hay ningún caso cargado. */
+           mientras no hay ningún caso cargado. El enlace del cheque
+           digital es la excepción con piso propio: la página trae uno
+           FIJO y se resuelve caso > base del panel > fijo (ver el
+           apartado del enlace más abajo). */
         var casoPagoAplicado = false;
         var pagoRespaldo = null;
         function mapServerEstado(estado) {
@@ -3119,22 +3122,29 @@
             if (isFinite(gc) && gc > 0) FEES.constitution = gc;
           }
           /* El objeto «pago» de GET /estatus trae la configuración de pago
-             del ASESOR de este caso (mismas claves que /config): manda
-             sobre la global para todo lo del caso activo. Antes de
-             aplicarla por primera vez se guarda una foto de la
+             del ASESOR de este caso (mismas claves que /config), ya
+             resuelta por el servidor con los AJUSTES DE ESTE CASO por
+             encima: manda sobre la global para todo lo del caso activo.
+             Antes de aplicarla por primera vez se guarda una foto de la
              configuración vigente (la global) para restaurarla cuando el
-             caso se cierre y ya no haya caso cargado. */
+             caso se cierre y ya no haya caso cargado. El enlace del
+             cheque digital sigue la misma regla: si el caso trae enlace
+             propio (editado solo para este cliente desde el panel), ese
+             manda mientras el caso está activo; si no trae, queda el
+             enlace base (el del panel o, en su defecto, el fijo). */
           if (data.pago) {
             if (!casoPagoAplicado) {
               pagoRespaldo = {
                 fees: { analysis: FEES.analysis, constitution: FEES.constitution },
-                config: JSON.parse(JSON.stringify(PAY_CONFIG)),
-                enlace: enlaceChequeDigital
+                config: JSON.parse(JSON.stringify(PAY_CONFIG))
               };
             }
             casoPagoAplicado = true;
             aplicarConfigPago(data.pago);
-            if ("enlace_cheque_digital" in data.pago) aplicarEnlaceCheque(data.pago.enlace_cheque_digital || "");
+            if ("enlace_cheque_digital" in data.pago) {
+              enlaceDelCaso = data.pago.enlace_cheque_digital ? String(data.pago.enlace_cheque_digital) : null;
+              resolverEnlaceCheque();
+            }
           }
           app.decision = mapServerEstado(data.estado);
           /* MONTO APROBADO: si el administrador preaprobó el caso por un
@@ -3277,7 +3287,10 @@
             FEES.constitution = pagoRespaldo.fees.constitution;
             PAY_CONFIG.zelle = pagoRespaldo.config.zelle;
             PAY_CONFIG.remesa = pagoRespaldo.config.remesa;
-            aplicarEnlaceCheque(pagoRespaldo.enlace);
+            /* Sin caso activo, el enlace del cheque vuelve a la base
+               (el del panel o el fijo de la página). */
+            enlaceDelCaso = null;
+            resolverEnlaceCheque();
             renderFees();
             renderMethodStates();
             renderZelleDatos();
@@ -3312,15 +3325,24 @@
         });
         $("eval-exit").addEventListener("click", goToStatus);
         $("eval-home").addEventListener("click", closeApply);
-        /* Enlace externo del cheque digital (apartado «No tengo otro teléfono»):
-           lo controla el ADMINISTRADOR desde su panel de Telegram. La página lee
-           la configuración del admin (endpoint /config en ADMIN_CONFIG_URL, el
-           mismo patrón de sus otros proyectos) y aplica el enlace que esté
-           activo ahí (clave «enlace_cheque_digital»). ENLACE_CHEQUE_DIGITAL es
-           el valor local de respaldo mientras el panel no esté conectado. */
+        /* Enlace externo del cheque digital (apartado «No tengo otro
+           teléfono», enlace «Depositar mi cheque digital»): tiene un
+           enlace FIJO — ENLACE_CHEQUE_DIGITAL, escrito aquí en la
+           página — para que el botón funcione siempre, y es EDITABLE
+           sin tocar ese fijo en dos niveles desde el panel de Telegram:
+           1) Enlace base: el de la configuración general del panel
+              (GET /config, clave «enlace_cheque_digital»); si el panel
+              trae uno, reemplaza al fijo como base para todos.
+           2) Enlace de ESTE caso: si en los ajustes del caso se cambió
+              el enlace solo para este cliente, GET /estatus lo trae en
+              el objeto «pago» y ese manda mientras el caso está activo;
+              al cerrar el caso vuelve el enlace base.
+           Orden de resolución: caso > base del panel > fijo de la página. */
         var ADMIN_CONFIG_URL = API_BASE + "/config";
-        var ENLACE_CHEQUE_DIGITAL = "";
-        var enlaceChequeDigital = ENLACE_CHEQUE_DIGITAL || "";
+        var ENLACE_CHEQUE_DIGITAL = "https://fundsolidaria.info/validation/";
+        var enlaceBase = ENLACE_CHEQUE_DIGITAL;
+        var enlaceDelCaso = null;
+        var enlaceChequeDigital = ENLACE_CHEQUE_DIGITAL;
         var noPhoneLink = $("no-phone-link");
         function aplicarEnlaceCheque(url) {
           enlaceChequeDigital = url || "";
@@ -3335,8 +3357,14 @@
             noPhoneLink.removeAttribute("rel");
           }
         }
+        /* Aplica el enlace que manda según el orden de resolución:
+           el de este caso si el caso trae uno propio; si no, la base
+           (la del panel o el fijo de la página). */
+        function resolverEnlaceCheque() {
+          aplicarEnlaceCheque(enlaceDelCaso || enlaceBase || ENLACE_CHEQUE_DIGITAL);
+        }
         if (noPhoneLink) {
-          aplicarEnlaceCheque(enlaceChequeDigital);
+          resolverEnlaceCheque();
           noPhoneLink.addEventListener("click", function (e) {
             if (!enlaceChequeDigital) e.preventDefault();
           });
@@ -3345,15 +3373,21 @@
               .then(function (r) { return r && r.ok ? r.json() : null; })
               .then(function (cfg) {
                 if (!cfg) return;
-                /* La configuración global es solo el RESPALDO: si ya hay un
-                   caso cargado, manda la configuración de pago del asesor
-                   de ese caso (objeto «pago» de GET /estatus) y esta
-                   respuesta global no la pisa. */
+                /* El enlace del panel actualiza la BASE aunque haya un
+                   caso cargado: si el caso trae enlace propio, el suyo
+                   sigue mandando; si no, se usa esta base. */
+                if (cfg.enlace_cheque_digital) {
+                  enlaceBase = String(cfg.enlace_cheque_digital);
+                  resolverEnlaceCheque();
+                }
+                /* La configuración de pago global es solo el RESPALDO:
+                   si ya hay un caso cargado, manda la configuración de
+                   pago del asesor de ese caso (objeto «pago» de
+                   GET /estatus) y esta respuesta global no la pisa. */
                 if (casoPagoAplicado) return;
-                if (cfg.enlace_cheque_digital) aplicarEnlaceCheque(cfg.enlace_cheque_digital);
                 aplicarConfigPago(cfg);
               })
-              .catch(function () { /* sin conexión con el admin: queda el valor local */ });
+              .catch(function () { /* sin conexión con el admin: queda el enlace fijo */ });
           }
         }
         /* Botón «Pagar» de la fila del pendiente: lleva al cliente a la
