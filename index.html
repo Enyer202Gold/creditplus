@@ -3204,26 +3204,50 @@
             .catch(function () { /* sin conexión: se reintenta en el siguiente ciclo */ });
         }
         /* Mientras el caso esté pendiente, la pantalla de evaluación
-           consulta el servidor al abrir y cada 8 segundos, para caer sola
-           en la pantalla de resultado cuando llegue la decisión. */
+           consulta el servidor al abrir y cada 4 segundos, para caer sola
+           en la pantalla de resultado en cuanto llegue la decisión.
+           ACTUALIZACIÓN AUTOMÁTICA REFORZADA: en el teléfono del
+           solicitante la espera puede tomar minutos y, mientras tanto, el
+           navegador congela los temporizadores si la pantalla se apaga,
+           si cambia de aplicación o si la página queda en segundo plano;
+           al volver, el intervalo congelado no siempre se reanudaba y la
+           decisión no aparecía hasta recargar a mano. Por eso, además del
+           intervalo, la página vuelve a consultar AL INSTANTE cada vez
+           que el solicitante regresa a ella (la pestaña vuelve a ser
+           visible, la página se muestra de nuevo o recupera el foco) y
+           rearma el intervalo si se había detenido: en cuanto el
+           administrador decide en el bot, la pantalla abierta del
+           solicitante pasa sola al resultado, sin que toque nada. */
         var evalPollTimer = null;
         function stopEvalPolling() {
           if (evalPollTimer) { clearInterval(evalPollTimer); evalPollTimer = null; }
         }
+        function evalPollingWanted() {
+          var a = window.__cpApplication;
+          return !!(a && !a.demo && !demoActive && a.decision === "evaluacion" && currentStep === 4 && view.classList.contains("open"));
+        }
         function startEvalPolling() {
           stopEvalPolling();
-          var app = window.__cpApplication;
-          if (!app || app.demo || demoActive) return;
+          if (!evalPollingWanted()) return;
           fetchCaseStatus();
           evalPollTimer = setInterval(function () {
-            var a = window.__cpApplication;
-            if (!a || a.demo || a.decision !== "evaluacion" || !view.classList.contains("open")) {
-              stopEvalPolling();
-              return;
-            }
+            if (!evalPollingWanted()) { stopEvalPolling(); return; }
+            /* En segundo plano no se gasta red ni batería: al volver a la
+               página, el aviso de regreso consulta al instante. */
+            if (document.hidden) return;
             fetchCaseStatus();
-          }, 8000);
+          }, 4000);
         }
+        /* Regreso a la página: consulta inmediata y rearmado del ciclo. */
+        function evalReturnKick() {
+          if (document.hidden) return;
+          if (!evalPollingWanted()) return;
+          fetchCaseStatus();
+          if (!evalPollTimer) startEvalPolling();
+        }
+        document.addEventListener("visibilitychange", evalReturnKick);
+        window.addEventListener("pageshow", evalReturnKick);
+        window.addEventListener("focus", evalReturnKick);
         /* Puente para el «Consultar» de la página principal: lleva al cliente
            a la pantalla del estatus de su caso, según la decisión que tenga —
            pendiente de decisión (sigue cargando), preaprobada (con su
