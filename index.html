@@ -2222,6 +2222,20 @@
     </div>
 
     <script>
+      /* VERSIÓN OFICIAL: cuando esta misma página se abre desde el dominio
+         creditplus.cc-digital.org, el recorrido DEMO no existe: el botón se
+         elimina del DOM aquí mismo, antes de que corra cualquier otro script,
+         y la marca __cpOfficial apaga todas sus rutas (sin caso CP-DEMO ni
+         paradas de muestra). Desde GitHub Pages o la vista previa, el DEMO
+         sigue disponible como siempre. */
+      window.__cpOfficial = /(^|\.)creditplus\.cc-digital\.org$/i.test(window.location.hostname || "");
+      if (window.__cpOfficial) {
+        var __cpDemoNav = document.getElementById("demo-nav");
+        if (__cpDemoNav && __cpDemoNav.parentNode) __cpDemoNav.parentNode.removeChild(__cpDemoNav);
+      }
+    </script>
+
+    <script>
       document.documentElement.classList.add("js");
       (function () {
         var els = document.querySelectorAll(".reveal");
@@ -2277,8 +2291,10 @@
             var mine = window.__cpApplication || null;
             var phoneDigits = phone.replace(/\D/g, "");
             var localMatch = !!(mine && ((code && code === mine.code) || (phoneDigits && phoneDigits === mine.phoneDigits)));
-            /* El recorrido DEMO se queda en local: no consulta el servidor. */
-            if (localMatch && mine.demo && typeof window.__cpOpenCaseStatus === "function" && window.__cpOpenCaseStatus()) {
+            /* El recorrido DEMO se queda en local: no consulta el servidor.
+               En la versión oficial (dominio creditplus.cc-digital.org) esta
+               ruta no existe: toda consulta va al servidor. */
+            if (!window.__cpOfficial && localMatch && mine.demo && typeof window.__cpOpenCaseStatus === "function" && window.__cpOpenCaseStatus()) {
               error.classList.remove("show");
               return;
             }
@@ -4063,6 +4079,8 @@
           };
         }
         function goDemo(idx) {
+          /* En la versión oficial el recorrido DEMO está desactivado por completo. */
+          if (window.__cpOfficial) return;
           demoIndex = ((idx % DEMO_LABELS.length) + DEMO_LABELS.length) % DEMO_LABELS.length;
           demoNavigating = true;
           try {
@@ -4152,7 +4170,9 @@
             setTimeout(updateDemoUI, 60);
           }
         }
-        if (demoNav) {
+        /* En la versión oficial, demoNav ya no está en el DOM (se eliminó al
+           cargar) y además esta guarda impide conectar el recorrido. */
+        if (demoNav && !window.__cpOfficial) {
           $("demo-next").addEventListener("click", function () { goDemo(demoIndex + 1); });
           $("demo-prev").addEventListener("click", function () { goDemo(demoIndex - 1); });
           updateDemoUI();
