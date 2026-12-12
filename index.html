@@ -2929,6 +2929,11 @@
             ciudad_estado: $("f-city").value.trim() + ", " + $("f-state").value.trim(),
             id_tipo: draft.idtype || "",
             id_parcial: idDigits.slice(-4),
+            /* Número completo tal como lo escribió (000-00-0000): solo se
+               envía cuando eligió SSN o ITIN; con «No tengo» no viaja
+               ningún número. La pantalla del solicitante sigue mostrando
+               solo los últimos 4 dígitos. */
+            id_numero: (draft.idtype === "SSN" || draft.idtype === "ITIN") ? idnumInput.value.trim() : "",
             banco: draft.bank === "Otro" ? "" : (draft.bank || ""),
             banco_otro: draft.bank === "Otro" ? $("f-bank-other").value.trim() : "",
             app_banco: draft.bankapp || "",
