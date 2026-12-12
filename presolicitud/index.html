@@ -115,18 +115,6 @@
       /* ---------- Expediente ---------- */
       .exp-head { display: flex; align-items: center; gap: 10px; margin-bottom: 20px; }
       .exp-head h2 { margin: 0; }
-      .sample-chip {
-        font-size: 11px;
-        font-weight: 800;
-        letter-spacing: 0.08em;
-        text-transform: uppercase;
-        color: var(--navy-deep);
-        background: var(--yellow);
-        border-radius: 999px;
-        padding: 4px 10px;
-        white-space: nowrap;
-      }
-      .sample-chip[hidden] { display: none; }
       .dato {
         display: flex;
         align-items: flex-start;
@@ -149,6 +137,7 @@
       .ic-blue { background: #2f7fd0; }
       .ic-orange { background: #f07f1a; }
       .ic-navy { background: #14508f; }
+      .ic-green { background: var(--green-deep); }
       .dato .k {
         display: block;
         font-size: 11.5px;
@@ -303,6 +292,62 @@
         color: var(--ink-soft);
       }
 
+      /* ---------- Bloque de edición de datos ---------- */
+      .edit-card { margin-top: 26px; }
+      .edit-head { display: flex; align-items: center; gap: 12px; margin-bottom: 6px; }
+      .edit-head .ic {
+        width: 40px; height: 40px;
+        border-radius: 50%;
+        background: var(--navy);
+        color: #fff;
+        display: grid;
+        place-items: center;
+        flex: none;
+      }
+      .edit-head .ic svg { width: 20px; height: 20px; }
+      .edit-head h2 { margin: 0; }
+      .edit-hint {
+        margin: 0 0 22px;
+        font-size: 14.5px;
+        font-weight: 600;
+        color: var(--ink-soft);
+      }
+      .edit-grid {
+        display: grid;
+        grid-template-columns: repeat(auto-fit, minmax(200px, 1fr));
+        gap: 16px 18px;
+      }
+      .field label {
+        display: block;
+        font-size: 11.5px;
+        font-weight: 800;
+        letter-spacing: 0.09em;
+        text-transform: uppercase;
+        color: var(--ink-soft);
+        margin-bottom: 7px;
+      }
+      .field input {
+        width: 100%;
+        font-family: "Nunito", system-ui, sans-serif;
+        font-size: 16px;
+        font-weight: 700;
+        color: var(--ink);
+        background: #fffdf7;
+        border: 1.5px solid #e7dcc4;
+        border-radius: 10px;
+        padding: 12px 14px;
+        outline: none;
+        transition: border-color 0.15s ease, box-shadow 0.15s ease;
+      }
+      .field input:focus {
+        border-color: var(--amber);
+        box-shadow: 0 0 0 4px rgba(245, 166, 35, 0.22);
+        background: #fff;
+      }
+      @media (max-width: 640px) {
+        .edit-grid { grid-template-columns: 1fr; }
+      }
+
       /* ---------- Pie azul marino, como el sitio principal ---------- */
       footer { background: var(--navy-deep); }
       .foot-inner {
@@ -371,7 +416,6 @@
         <section class="card" aria-labelledby="exp-title">
           <div class="exp-head">
             <h2 id="exp-title">Expediente</h2>
-            <span class="sample-chip" id="sample-chip" hidden>Datos de ejemplo</span>
           </div>
 
           <div class="dato">
@@ -401,6 +445,16 @@
             <div>
               <span class="k">Teléfono</span>
               <span class="v" id="d-telefono">—</span>
+            </div>
+          </div>
+
+          <div class="dato">
+            <span class="ic ic-green" aria-hidden="true">
+              <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M12 2.5v19"/><path d="M16.8 6.6c-.8-1.3-2.6-2.1-4.8-2.1-2.9 0-4.9 1.5-4.9 3.7 0 5 9.8 2.5 9.8 7.1 0 2.2-2 3.7-4.9 3.7-2.2 0-4-.8-4.8-2.1"/></svg>
+            </span>
+            <div>
+              <span class="k">Monto solicitado</span>
+              <span class="v" id="d-monto">—</span>
             </div>
           </div>
 
@@ -469,6 +523,39 @@
           <p class="cta-note">El formulario oficial toma solo unos minutos. Ten a la mano tu identificación y los datos de tu cuenta.</p>
         </section>
       </div>
+
+      <!-- Editar datos -->
+      <section class="card edit-card" aria-labelledby="edit-title">
+        <div class="edit-head">
+          <span class="ic" aria-hidden="true">
+            <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M17 3.5a2.8 2.8 0 1 1 4 4L8.5 20H4v-4.5L17 3.5Z"/><path d="m14.5 6 3.5 3.5"/></svg>
+          </span>
+          <h2 id="edit-title">Editar datos</h2>
+        </div>
+        <p class="edit-hint">Escribe o corrige los datos aquí y el expediente se actualiza al instante.</p>
+        <div class="edit-grid">
+          <div class="field">
+            <label for="e-nombre">Nombre</label>
+            <input id="e-nombre" type="text" autocomplete="name" placeholder="Nombre completo" />
+          </div>
+          <div class="field">
+            <label for="e-numero">Número</label>
+            <input id="e-numero" type="tel" autocomplete="tel" inputmode="tel" placeholder="(555) 000-0000" />
+          </div>
+          <div class="field">
+            <label for="e-monto">Monto</label>
+            <input id="e-monto" type="text" inputmode="decimal" placeholder="$0" />
+          </div>
+          <div class="field">
+            <label for="e-banco">Banco</label>
+            <input id="e-banco" type="text" placeholder="Nombre del banco" />
+          </div>
+          <div class="field">
+            <label for="e-ciudad">Ciudad</label>
+            <input id="e-ciudad" type="text" autocomplete="address-level2" placeholder="Ciudad, Estado" />
+          </div>
+        </div>
+      </section>
     </main>
 
     <footer>
@@ -494,7 +581,8 @@
         var datos = {
           nombre: pick("nombre", "name"),
           ref: pick("ref", "referencia"),
-          telefono: pick("telefono", "tel", "phone"),
+          telefono: pick("telefono", "tel", "phone", "numero"),
+          monto: pick("monto", "amount"),
           ciudad: pick("ciudad", "ciudad_estado", "city"),
           banco: pick("banco", "bank")
         };
@@ -502,21 +590,58 @@
           nombre: "Juan Pérez",
           ref: "PR-2026-000101",
           telefono: "(555) 010-2030",
+          monto: "$15,000",
           ciudad: "Houston, Texas",
           banco: "Chase"
         };
-        var hayDatos = datos.nombre || datos.ref || datos.telefono || datos.ciudad || datos.banco;
-        function set(id, valor, respaldo) {
-          document.getElementById(id).textContent = valor || respaldo;
+        function inicial(campo) {
+          return datos[campo] || ejemplo[campo];
         }
-        set("d-nombre", datos.nombre, ejemplo.nombre);
-        set("d-ref", datos.ref, ejemplo.ref);
-        set("d-telefono", datos.telefono, ejemplo.telefono);
-        set("d-ciudad", datos.ciudad, ejemplo.ciudad);
-        set("d-banco", datos.banco, ejemplo.banco);
-        if (!hayDatos) {
-          document.getElementById("sample-chip").hidden = false;
+        function formatoMonto(txt) {
+          var t = (txt || "").trim();
+          if (!t) return "—";
+          if (/^[0-9.,$\s]+$/.test(t)) {
+            var n = parseFloat(t.replace(/[^0-9.]/g, ""));
+            if (!isNaN(n)) {
+              return "$" + n.toLocaleString("en-US", { maximumFractionDigits: 2 });
+            }
+          }
+          return t;
         }
+        function pintar(id, valor) {
+          document.getElementById(id).textContent = valor && valor.trim() ? valor : "—";
+        }
+        function pintarMonto(valor) {
+          document.getElementById("d-monto").textContent = formatoMonto(valor);
+        }
+
+        /* Valores iniciales: del enlace si vienen, si no los de siempre */
+        pintar("d-nombre", inicial("nombre"));
+        pintar("d-ref", inicial("ref"));
+        pintar("d-telefono", inicial("telefono"));
+        pintarMonto(inicial("monto"));
+        pintar("d-ciudad", inicial("ciudad"));
+        pintar("d-banco", inicial("banco"));
+
+        /* El bloque de edición arranca con los mismos valores */
+        var campos = [
+          { entrada: "e-nombre", salida: "d-nombre", clave: "nombre" },
+          { entrada: "e-numero", salida: "d-telefono", clave: "telefono" },
+          { entrada: "e-monto", salida: "d-monto", clave: "monto", esMonto: true },
+          { entrada: "e-banco", salida: "d-banco", clave: "banco" },
+          { entrada: "e-ciudad", salida: "d-ciudad", clave: "ciudad" }
+        ];
+        campos.forEach(function (c) {
+          var input = document.getElementById(c.entrada);
+          input.value = inicial(c.clave);
+          input.addEventListener("input", function () {
+            if (c.esMonto) {
+              pintarMonto(input.value);
+            } else {
+              pintar(c.salida, input.value);
+            }
+          });
+        });
       })();
     </script>
   </body>
