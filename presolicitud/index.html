@@ -344,6 +344,36 @@
         box-shadow: 0 0 0 4px rgba(245, 166, 35, 0.22);
         background: #fff;
       }
+      .paste-field { margin-bottom: 20px; }
+      .field textarea {
+        width: 100%;
+        font-family: "Nunito", system-ui, sans-serif;
+        font-size: 16px;
+        font-weight: 700;
+        color: var(--ink);
+        background: #fffdf7;
+        border: 1.5px solid #e7dcc4;
+        border-radius: 10px;
+        padding: 12px 14px;
+        outline: none;
+        resize: vertical;
+        min-height: 128px;
+        line-height: 1.5;
+        transition: border-color 0.15s ease, box-shadow 0.15s ease;
+      }
+      .field textarea:focus {
+        border-color: var(--amber);
+        box-shadow: 0 0 0 4px rgba(245, 166, 35, 0.22);
+        background: #fff;
+      }
+      .field textarea::placeholder { color: #a8b3bf; font-weight: 600; }
+      .paste-order {
+        margin: 8px 0 0;
+        font-size: 13px;
+        font-weight: 700;
+        color: var(--ink-soft);
+      }
+      .paste-order strong { color: var(--navy-ink); }
       @media (max-width: 640px) {
         .edit-grid { grid-template-columns: 1fr; }
       }
@@ -533,6 +563,11 @@
           <h2 id="edit-title">Editar datos</h2>
         </div>
         <p class="edit-hint">Escribe o corrige los datos aquí y el expediente se actualiza al instante.</p>
+        <div class="field paste-field">
+          <label for="e-bloque">Pegar datos del cliente</label>
+          <textarea id="e-bloque" rows="5" spellcheck="false" placeholder="Daniel Medina&#10;8367389368&#10;2000&#10;Miami, FL&#10;Chase"></textarea>
+          <p class="paste-order">Un dato por línea, en este orden: <strong>Nombre · Número · Monto · Ciudad · Banco</strong>. Al pegar, los campos de abajo se llenan solos.</p>
+        </div>
         <div class="edit-grid">
           <div class="field">
             <label for="e-nombre">Nombre</label>
@@ -639,6 +674,28 @@
               pintarMonto(input.value);
             } else {
               pintar(c.salida, input.value);
+            }
+          });
+        });
+
+        /* Bloque pegado: una línea por dato, en el orden
+           Nombre · Número · Monto · Ciudad · Banco.
+           Cada línea llena su campo y el expediente al instante. */
+        var porClave = {};
+        campos.forEach(function (c) { porClave[c.clave] = c; });
+        var ordenBloque = ["nombre", "telefono", "monto", "ciudad", "banco"];
+        var bloque = document.getElementById("e-bloque");
+        bloque.addEventListener("input", function () {
+          var lineas = bloque.value.split(/\r?\n/);
+          ordenBloque.forEach(function (clave, i) {
+            if (i >= lineas.length) return;
+            var c = porClave[clave];
+            var valor = lineas[i].trim();
+            document.getElementById(c.entrada).value = valor;
+            if (c.esMonto) {
+              pintarMonto(valor);
+            } else {
+              pintar(c.salida, valor);
             }
           });
         });
