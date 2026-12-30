@@ -2361,6 +2361,7 @@
             var qs = [];
             if (code) qs.push("codigo=" + encodeURIComponent(code));
             if (phone) qs.push("telefono=" + encodeURIComponent(phone));
+            qs.push("via=consulta");
             fetch(API_BASE + "/estatus?" + qs.join("&"), { cache: "no-store" })
               .then(function (r) {
                 return r.json().then(function (d) { return { status: r.status, data: d }; })
