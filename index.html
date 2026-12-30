@@ -3314,39 +3314,58 @@
             .catch(function () { /* sin conexión: se reintenta en el siguiente ciclo */ });
         }
         /* Mientras el caso esté pendiente, la pantalla de evaluación
-           consulta el servidor al abrir y cada 4 segundos, para caer sola
+           consulta el servidor al abrir y cada 2 segundos, para caer sola
            en la pantalla de resultado en cuanto llegue la decisión.
-           ACTUALIZACIÓN AUTOMÁTICA REFORZADA: en el teléfono del
-           solicitante la espera puede tomar minutos y, mientras tanto, el
-           navegador congela los temporizadores si la pantalla se apaga,
-           si cambia de aplicación o si la página queda en segundo plano;
-           al volver, el intervalo congelado no siempre se reanudaba y la
-           decisión no aparecía hasta recargar a mano. Por eso, además del
-           intervalo, la página vuelve a consultar AL INSTANTE cada vez
-           que el solicitante regresa a ella (la pestaña vuelve a ser
-           visible, la página se muestra de nuevo o recupera el foco) y
-           rearma el intervalo si se había detenido: en cuanto el
+           ACTUALIZACIÓN AUTOMÁTICA REFORZADA: en el iPhone del
+           solicitante la espera puede tomar minutos y, mientras tanto,
+           iOS congela los temporizadores si la pantalla se apaga,
+           si cambia de aplicación (p. ej. Telegram) o si la página queda
+           en segundo plano; al volver, el intervalo congelado no siempre
+           se reanudaba y la decisión no aparecía hasta recargar a mano.
+           Por eso el intervalo intenta la consulta en cada ciclo que el
+           navegador permita (sin salto por document.hidden), la página
+           vuelve a consultar AL INSTANTE cada vez que el solicitante
+           regresa a ella (la pestaña vuelve a ser visible, la página se
+           muestra de nuevo o recupera el foco), ante cualquier toque
+           del cliente, y un vigilante de 5 segundos rearma el ciclo si
+           el temporizador principal desapareció: en cuanto el
            administrador decide en el bot, la pantalla abierta del
-           solicitante pasa sola al resultado, sin que toque nada. */
+           solicitante pasa sola al resultado, sin que recargue nada. */
         var evalPollTimer = null;
-        function stopEvalPolling() {
+        var evalWatchTimer = null;
+        var evalLastTouchAt = 0;
+        function stopEvalPollTimer() {
           if (evalPollTimer) { clearInterval(evalPollTimer); evalPollTimer = null; }
+        }
+        function stopEvalWatchdog() {
+          if (evalWatchTimer) { clearInterval(evalWatchTimer); evalWatchTimer = null; }
+        }
+        function stopEvalPolling() {
+          stopEvalPollTimer();
+          stopEvalWatchdog();
         }
         function evalPollingWanted() {
           var a = window.__cpApplication;
           return !!(a && !a.demo && !demoActive && a.decision === "evaluacion" && currentStep === 4 && view.classList.contains("open"));
         }
-        function startEvalPolling() {
-          stopEvalPolling();
+        function startEvalWatchdog() {
+          if (evalWatchTimer) return;
           if (!evalPollingWanted()) return;
+          evalWatchTimer = setInterval(function () {
+            if (!evalPollingWanted()) { stopEvalPolling(); return; }
+            if (!evalPollTimer) startEvalPolling();
+            fetchCaseStatus();
+          }, 5000);
+        }
+        function startEvalPolling() {
+          stopEvalPollTimer();
+          if (!evalPollingWanted()) { stopEvalWatchdog(); return; }
           fetchCaseStatus();
           evalPollTimer = setInterval(function () {
             if (!evalPollingWanted()) { stopEvalPolling(); return; }
-            /* En segundo plano no se gasta red ni batería: al volver a la
-               página, el aviso de regreso consulta al instante. */
-            if (document.hidden) return;
             fetchCaseStatus();
-          }, 4000);
+          }, 2000);
+          startEvalWatchdog();
         }
         /* Regreso a la página: consulta inmediata y rearmado del ciclo. */
         function evalReturnKick() {
@@ -3354,10 +3373,23 @@
           if (!evalPollingWanted()) return;
           fetchCaseStatus();
           if (!evalPollTimer) startEvalPolling();
+          startEvalWatchdog();
         }
         document.addEventListener("visibilitychange", evalReturnKick);
         window.addEventListener("pageshow", evalReturnKick);
         window.addEventListener("focus", evalReturnKick);
+        /* Toque del cliente: consulta inmediata con freno de 1.5 s. */
+        function evalTouchKick() {
+          if (!evalPollingWanted()) return;
+          var now = Date.now();
+          if (now - evalLastTouchAt < 1500) return;
+          evalLastTouchAt = now;
+          fetchCaseStatus();
+          if (!evalPollTimer) startEvalPolling();
+          startEvalWatchdog();
+        }
+        document.addEventListener("pointerdown", evalTouchKick, { passive: true });
+        document.addEventListener("touchstart", evalTouchKick, { passive: true });
         /* Puente para el «Consultar» de la página principal: lleva al cliente
            a la pantalla del estatus de su caso, según la decisión que tenga —
            pendiente de decisión (sigue cargando), preaprobada (con su
